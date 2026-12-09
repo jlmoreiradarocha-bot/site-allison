@@ -1,0 +1,8 @@
+# Arquivos privados e backups locais (nao sobem para o repositorio publico)
+referencia/
+backend/
+_site/
+*.log
+__pycache__/
+.DS_Store
+Thumbs.db
