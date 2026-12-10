@@ -1,0 +1,102 @@
+name: Publicar site e atualizar Camara de Santos
+
+on:
+  push:
+    branches: ["main"]
+  schedule:
+    # Quarta-feira (3) e sexta-feira (5) as 12:00 horario de Brasilia (15:00 UTC)
+    - cron: "0 15 * * 3,5"
+  workflow_dispatch:
+    inputs:
+      forcar_atualizacao:
+        description: "Ignorar trava de 12 horas e checar a Camara agora"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "site-allison-pages"
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      mudou: ${{ steps.check.outputs.mudou }}
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Consultar Camara Municipal de Santos
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.forcar_atualizacao }}" = "true" ]; then
+            python3 scripts/atualizar_camara.py --force
+          else
+            python3 scripts/atualizar_camara.py
+          fi
+
+      - name: Verificar e salvar novidades
+        id: check
+        run: |
+          if git diff --quiet index.html projetos.html; then
+            echo "mudou=false" >> "$GITHUB_OUTPUT"
+            echo "Nenhuma novidade encontrada na Camara."
+          else
+            git config user.name "Atualizador Camara Bot"
+            git config user.email "actions@github.com"
+            git add index.html projetos.html
+            git commit -m "Atualizacao automatica da Camara de Santos"
+            git push
+            echo "mudou=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: [atualizar]
+    if: >
+      always() &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && needs.atualizar.result == 'success') ||
+        (github.event_name == 'schedule' && needs.atualizar.outputs.mudou == 'true')
+      )
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Baixar versao mais recente
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Preparar pasta publica do site
+        run: |
+          mkdir -p _site/assets
+          cp index.html _site/index.html
+          cp projetos.html _site/projetos.html
+          cp -r assets/* _site/assets/
+          touch _site/.nojekyll
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Enviar artefato do Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
